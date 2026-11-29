@@ -239,6 +239,11 @@ def _oschina_api_text(client: httpx.Client, url: str) -> str:
         return ""
 
 
+# ai_deals_aggregator: "不再收录" (agregator przestał obserwować wpis) i "信息更新" (zmiana kategorii)
+# to znaczniki zmian, nie nowe oferty; data wpisu to nie data oferty.
+_PROMO_MARKERS = ("不再收录", "信息更新")
+
+
 def ingest_feeds(client: httpx.Client, store, sources: dict[str, str], since_ts: float, settings=None) -> tuple[int, dict[str, str]]:
     items, errors = fetch_sources(client, sources)
     inserted = 0
@@ -254,6 +259,8 @@ def ingest_feeds(client: httpx.Client, store, sources: dict[str, str], since_ts:
         if title.strip().lower().startswith("[ainews]"):
             continue  # Latent Space tygodniowy digest: kilka newsów w jednym wpisie
         is_promo = item.get("source_id") in PROMO_SOURCES
+        if is_promo and (item.get("content") or "").lstrip().startswith(_PROMO_MARKERS):
+            continue  # wpis dziennika zmian agregatora, nie oferta: tytuł starej oferty + znacznik
         if not is_promo and (not item["content"] or len(item["content"]) < 600):
             # RSS bez/prawie bez treści (HF, blog.google, HN=link "Comments",
             # zajawki <600ch): news potrzebuje pełnego tekstu, promocje zostawiamy.

@@ -786,3 +786,16 @@ def test_ingest_still_respects_cutoff_for_dated_items():
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         n, _ = ingest_feeds(client, store, {"src": "https://x/feed"}, 1795000000)
     assert n == 0
+
+
+def test_ingest_skips_aggregator_changelog_markers():
+    import aifeed.fetch as fetch
+    import httpx, os, tempfile
+    from aifeed.store import Store
+    store = Store(os.path.join(tempfile.mkdtemp(), "db"))
+    feed = """<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>f</title>
+    <entry><title>Stara oferta</title><id>1</id><link href="https://deals.example/1"/><updated>2026-11-27T00:00:00Z</updated><summary>不再收录</summary></entry>
+    <entry><title>Prawdziwa oferta</title><id>2</id><link href="https://deals.example/2"/><updated>2026-11-27T00:00:00Z</updated><summary>限时特价｜Credits 2 折｜截止：2026-12-01</summary></entry></feed>""".encode()
+    with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, content=feed))) as client:
+        fetch.ingest_feeds(client, store, {"ai_deals_aggregator": "https://deals.example/feed.xml"}, 0)
+    assert [r["title"] for r in store.db.execute("SELECT title FROM raw")] == ["Prawdziwa oferta"]
