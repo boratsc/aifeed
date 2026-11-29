@@ -1,6 +1,7 @@
 """Helpers for parsing public news feeds."""
 from calendar import timegm
 from datetime import datetime, timezone
+import hashlib
 import re
 from urllib.parse import urljoin, urlsplit
 
@@ -302,9 +303,9 @@ def fetch_sources(client: httpx.Client, sources: dict[str, str]) -> tuple[list[d
     items, errors = [], {}
     for source_id, url in sources.items():
         try:
-            if source_id in {"cursor_changelog", "deepseek_updates", "hf_qwen", "hf_zhipu"}:
+            if source_id in {"cursor_changelog", "deepseek_updates", "hf_qwen", "hf_zhipu", "codingplan_deals"}:
                 try:
-                    response = client.get(url, timeout=20, follow_redirects=True)
+                    response = client.get(url, timeout=20, follow_redirects=True, headers={"User-Agent": _UA})
                     response.raise_for_status()
                 except httpx.HTTPError as exc:
                     raise FetchError(f"failed to fetch changelog: {exc}") from exc
@@ -316,6 +317,8 @@ def fetch_sources(client: httpx.Client, sources: dict[str, str]) -> tuple[list[d
                         entries = parse_hf_models(models)
                     except ValueError as exc:
                         raise FetchError("invalid model API response") from exc
+                elif source_id == "codingplan_deals":
+                    entries = parse_codingplan_deals(response.content)
                 else:
                     parser = parse_cursor if source_id == "cursor_changelog" else parse_deepseek
                     entries = parser(response.content)
@@ -341,6 +344,22 @@ def fetch_feed(client: httpx.Client, url: str) -> list[dict]:
         except httpx.HTTPError as exc:
             raise FetchError(f"failed to fetch feed: {exc}") from exc
     raise FetchError(f"failed to fetch feed after retries: {last}") from last
+
+
+def parse_codingplan_deals(data: bytes) -> list[dict]:
+    """Tabela ofert planów kodowania: jeden wpis na wiersz; zmiana treści oferty = nowy URL = nowy wpis."""
+    soup = BeautifulSoup(data, "html.parser")
+    items = []
+    for row in soup.select("table tr"):
+        cells = [td.get_text(" ", strip=True) for td in row.find_all("td")]
+        link = row.find("a", href=True)
+        if len(cells) < 2 or not link or not cells[0] or not cells[1]:
+            continue
+        slug = link["href"].rstrip("/").rsplit("/", 1)[-1]
+        digest = hashlib.sha1(" | ".join(cells).encode()).hexdigest()[:8]
+        items.append({"url": f"https://codingplan.org/deals#{slug}-{digest}", "title": f"{cells[0]}: {cells[1]}"[:200],
+                      "published_at": None, "content": " | ".join(cells)})
+    return items
 
 
 def parse_hf_models(models: list[dict]) -> list[dict]:

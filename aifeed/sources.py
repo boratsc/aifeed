@@ -28,6 +28,7 @@ RSS_SOURCES = {
     "aichina_news": "https://www.aichina.news/rss.xml",
     "baoyu": "https://baoyu.io/feed.xml",
     "qwen_code": "https://github.com/QwenLM/qwen-code/releases.atom",
+    "aifree_news": "https://aifree.dev/rss.xml",
     "deepseek_harness": "https://github.com/deepseek-ai/deepseek-harness/releases.atom",
 }
 
@@ -47,5 +48,6 @@ PROMO_SOURCES = {
     "aitkradar_deals": "https://aitkradar.cn/deals.xml",
     "aitkradar_changes": "https://aitkradar.cn/changes.xml",
     "tokentab": "https://www.tokentab.cn/feed.xml",
+    "codingplan_deals": "https://codingplan.org/deals",
     "ai_deals_aggregator": "https://buguoshixc.github.io/ai-deals-aggregator/feed.xml",
 }

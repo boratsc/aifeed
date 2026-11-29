@@ -799,3 +799,13 @@ def test_ingest_skips_aggregator_changelog_markers():
     with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, content=feed))) as client:
         fetch.ingest_feeds(client, store, {"ai_deals_aggregator": "https://deals.example/feed.xml"}, 0)
     assert [r["title"] for r in store.db.execute("SELECT title FROM raw")] == ["Prawdziwa oferta"]
+
+
+def test_parse_codingplan_deals_one_item_per_row_and_url_changes_with_offer():
+    import aifeed.fetch as fetch
+    html = lambda offer: f"""<table><tr><th>平台</th><th>优惠</th></tr>
+    <tr><td><a href="/plans/opencode-go">OpenCode Go</a></td><td>{offer}</td><td>$10/月</td></tr></table>""".encode()
+    a = fetch.parse_codingplan_deals(html("$10/月享 6 倍用量"))
+    b = fetch.parse_codingplan_deals(html("$10/月享 8 倍用量"))
+    assert len(a) == 1 and a[0]["title"].startswith("OpenCode Go: ") and a[0]["published_at"] is None
+    assert a[0]["url"] != b[0]["url"] and "#opencode-go-" in a[0]["url"]
