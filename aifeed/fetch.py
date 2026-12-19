@@ -10,7 +10,7 @@ import httpx
 import time
 from bs4 import BeautifulSoup
 
-from .sources import PROMO_SOURCES
+from .sources import PROMO_SOURCES, VERBATIM_SOURCES
 
 # Część chińskich feedów (QbitAI) zwraca 403 bez nagłówka przeglądarki.
 _UA = "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0"
@@ -323,21 +323,23 @@ def fetch_sources(client: httpx.Client, sources: dict[str, str]) -> tuple[list[d
                     parser = parse_cursor if source_id == "cursor_changelog" else parse_deepseek
                     entries = parser(response.content)
             else:
-                entries = fetch_feed(client, url)
+                entries = fetch_feed(client, url, paragraphs=source_id in VERBATIM_SOURCES)
+                if source_id in VERBATIM_SOURCES:  # utm_* z RSS Peppera to szum w linku do źródła
+                    entries = [{**e, "url": e["url"].split("?", 1)[0]} for e in entries]
             items.extend({**item, "source_id": source_id} for item in entries)
         except FetchError as exc:
             errors[source_id] = str(exc)
     return items, errors
 
 
-def fetch_feed(client: httpx.Client, url: str) -> list[dict]:
+def fetch_feed(client: httpx.Client, url: str, paragraphs: bool = False) -> list[dict]:
     last = None
     # TLS handshake timeout (qbitai) potrafi trwać >1s: wykładniczy backoff.
     for attempt in range(4):
         try:
             response = client.get(url, timeout=20, follow_redirects=True, headers={"User-Agent": _UA})
             response.raise_for_status()
-            return parse_feed(response.content)
+            return parse_feed(response.content, paragraphs)
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError, httpx.ReadTimeout) as exc:
             last = exc
             time.sleep(2 ** attempt)  # 1, 2, 4, 8 s
@@ -445,7 +447,17 @@ def _extract_image(entry) -> str | None:
     return None
 
 
-def parse_feed(data: bytes) -> list[dict]:
+def _html_paragraphs(html: str) -> str:
+    """Tekst z zachowanymi akapitami (treść 1:1); obrazki wypadają jak w get_text."""
+    soup = BeautifulSoup(html, "html.parser")
+    for br in soup.find_all("br"):
+        br.replace_with("\n")
+    for tag in soup.find_all(["p", "li", "div"]):
+        tag.append("\n\n")
+    return re.sub(r"\n\s*\n+", "\n\n", soup.get_text()).strip()
+
+
+def parse_feed(data: bytes, paragraphs: bool = False) -> list[dict]:
     parsed = feedparser.parse(data)
     if not parsed.version:
         raise FetchError("response is not a recognized RSS or Atom feed")
@@ -462,7 +474,7 @@ def parse_feed(data: bytes) -> list[dict]:
             "url": url,
             "title": entry.get("title", ""),
             "published_at": timegm(entry.published_parsed) if entry.get("published_parsed") else None,
-            "content": BeautifulSoup(html, "html.parser").get_text(" ", strip=True),
+            "content": _html_paragraphs(html) if paragraphs else BeautifulSoup(html, "html.parser").get_text(" ", strip=True),
             "og_image": og_image,
         })
     return items

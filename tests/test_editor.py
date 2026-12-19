@@ -728,3 +728,22 @@ def test_group_materials_keeps_different_repos_apart(monkeypatch):
     monkeypatch.setattr(editor, "chat", lambda *a, **k: [])
     groups = editor.group_materials(Settings(), materials)
     assert [1] in groups and [2] in groups
+
+
+def test_verbatim_article_keeps_source_text_and_asks_model_only_for_lead(monkeypatch):
+    import aifeed.editor as editor
+    from aifeed.fetch import parse_feed
+    rss = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>p</title><item>
+    <title>Deepgram 200 USD kredytu API, bez karty</title><link>https://www.pepper.pl/promocje/deepgram-1417670</link>
+    <description><![CDATA[<strong>Deepgram</strong><br /><p>Pierwszy akapit.</p><p>Drugi akapit</p>]]></description>
+    </item></channel></rss>"""
+    item = {**parse_feed(rss, paragraphs=True)[0], "source_id": "pepper_uslugi", "summary_pl": "x"}
+    assert item["content"] == "Deepgram\nPierwszy akapit.\n\nDrugi akapit"
+    calls = []
+    monkeypatch.setattr(editor, "research_for_topic", lambda *a, **k: [])
+    monkeypatch.setattr(editor, "chat", lambda *a, **k: calls.append(a) or {"lead_pl": "Deepgram to API do rozpoznawania mowy."})
+    art = editor.verbatim_article(type("S", (), {"triage_model": "m"})(), None, [item],
+                                  [{"name": "pepper_uslugi", "url": item["url"]}])
+    assert len(calls) == 1 and art["title_pl"] == item["title"] and art["category"] == "promocje"
+    assert art["body_pl"].startswith(item["content"]) and art["body_pl"].endswith(f"({item['url']})")
+    assert art["lead_pl"] == "Deepgram to API do rozpoznawania mowy."

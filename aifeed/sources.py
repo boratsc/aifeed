@@ -50,4 +50,11 @@ PROMO_SOURCES = {
     "tokentab": "https://www.tokentab.cn/feed.xml",
     "codingplan_deals": "https://codingplan.org/deals",
     "ai_deals_aggregator": "https://buguoshixc.github.io/ai-deals-aggregator/feed.xml",
+    # Pepper: "narzędzia AI" nie łapie wszystkiego (Deepgram był tylko w "usługi i subskrypcje",
+    # tam też KFC i Uber); oferty spoza AI odsiewa triage, duplikaty z obu grup po URL.
+    "pepper_ai": "https://www.pepper.pl/rss/grupa/narzedzia-ai",
+    "pepper_uslugi": "https://www.pepper.pl/rss/grupa/uslugi-i-subskrypcje",
 }
+
+# Źródła po polsku: treść publikowana 1:1 bez tłumaczenia, model pisze tylko lead.
+VERBATIM_SOURCES = {"pepper_ai", "pepper_uslugi"}
