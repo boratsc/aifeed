@@ -215,11 +215,11 @@ class Store:
         row = self.db.execute("SELECT credits FROM firecrawl_usage WHERE month = ?", (month,)).fetchone()
         return row["credits"] if row else 0
 
-    def firecrawl_add_credit(self):
+    def firecrawl_add_credit(self, n: int = 1):
         month = time.strftime("%Y-%m")
         self.db.execute(
-            "INSERT INTO firecrawl_usage (month, credits) VALUES (?, 1) "
-            "ON CONFLICT(month) DO UPDATE SET credits = credits + 1", (month,))
+            "INSERT INTO firecrawl_usage (month, credits) VALUES (?, ?) "
+            "ON CONFLICT(month) DO UPDATE SET credits = credits + ?", (month, n, n))
         self.db.commit()
 
     def sonar_used_cents_this_month(self) -> float:

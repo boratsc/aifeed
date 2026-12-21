@@ -2,6 +2,7 @@
 from calendar import timegm
 from datetime import datetime, timezone
 import hashlib
+import logging
 import re
 from urllib.parse import urljoin, urlsplit
 
@@ -71,15 +72,45 @@ def _is_secondary_source(url: str) -> bool:
     return any(host in url for host in ('facebook.com', 'instagram.com', 'youtube.com', 'x.com', 'twitter.com')) or '/status/' in url
 
 
+_fc_remaining: dict = {}  # saldo Firecrawla z API, raz na proces (cron = jeden przebieg)
+
+
+def _firecrawl_allowed(settings, store, cost: int) -> bool:
+    """Karta celowo nie jest podpięta: nie schodzimy pod rezerwę prawdziwego salda, inaczej Firecrawl próbuje doładować."""
+    if not settings.firecrawl_key:
+        return False
+    if store is not None and store.firecrawl_used_this_month() + cost > settings.firecrawl_budget:
+        return False
+    if settings.firecrawl_key not in _fc_remaining:
+        try:
+            with httpx.Client(timeout=20) as c:
+                r = c.get("https://api.firecrawl.dev/v2/team/credit-usage", headers={"Authorization": f"Bearer {settings.firecrawl_key}"})
+            r.raise_for_status()
+            _fc_remaining[settings.firecrawl_key] = int(r.json()["data"]["remainingCredits"])
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            logging.warning("firecrawl: brak salda z API, wstrzymuję użycie")
+            _fc_remaining[settings.firecrawl_key] = 0  # fail closed
+    if _fc_remaining[settings.firecrawl_key] - cost < settings.firecrawl_reserve:
+        return False
+    _fc_remaining[settings.firecrawl_key] -= cost
+    return True
+
+
+def _firecrawl_spent(settings, store, resp, cost: int):
+    if resp.status_code == 402:  # brak kredytów: do końca przebiegu nic więcej
+        _fc_remaining[settings.firecrawl_key] = 0
+    if store is not None:
+        store.firecrawl_add_credit(cost)
+
+
 def firecrawl_search(settings, query: str, store=None) -> list[str]:
-    if not settings.firecrawl_key or (store and store.firecrawl_used_this_month() >= settings.firecrawl_budget):
+    if not _firecrawl_allowed(settings, store, 2):  # search: 2 kredyty za każde 10 wyników
         return []
     try:
         with httpx.Client(timeout=45) as c:
             r = c.post("https://api.firecrawl.dev/v2/search", headers={"Authorization": f"Bearer {settings.firecrawl_key}"}, json={"query": query, "limit": 3})
+        _firecrawl_spent(settings, store, r, 2)
         r.raise_for_status()
-        if store:
-            store.firecrawl_add_credit()
         return [x["url"] for x in r.json().get("data", {}).get("web", []) if x.get("url")]
     except (httpx.HTTPError, ValueError, AttributeError):
         return []
@@ -203,9 +234,7 @@ def enrich_article_with_research(settings, store, article_id: int, dry_run=False
 
 def firecrawl_scrape(settings, url: str, store=None) -> str:
     """Ostatnia deska: render JS przez Firecrawl (SPA/blokady). Limit kredytów/mc z bazy."""
-    if not settings.firecrawl_key:
-        return ""
-    if store is not None and store.firecrawl_used_this_month() >= settings.firecrawl_budget:
+    if not _firecrawl_allowed(settings, store, 1):
         return ""
     try:
         with httpx.Client(timeout=60) as client:
@@ -214,10 +243,9 @@ def firecrawl_scrape(settings, url: str, store=None) -> str:
                 headers={"Authorization": f"Bearer {settings.firecrawl_key}"},
                 json={"url": url, "formats": ["markdown"]},
             )
+        _firecrawl_spent(settings, store, resp, 1)
         resp.raise_for_status()
         data = resp.json()
-        if store is not None:
-            store.firecrawl_add_credit()
         if data.get("success"):
             return (data.get("data") or {}).get("markdown", "") or ""
     except (httpx.HTTPError, ValueError):

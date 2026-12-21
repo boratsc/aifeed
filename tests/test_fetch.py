@@ -465,6 +465,8 @@ def test_firecrawl_scrape_returns_markdown(monkeypatch):
     s = Settings(firecrawl_key="fc-test", firecrawl_budget=100)
     captured = {}
     def handler(request):
+        if "credit-usage" in str(request.url):
+            return httpx.Response(200, json={"success": True, "data": {"remainingCredits": 500}})
         captured["auth"] = request.headers.get("authorization")
         captured["url"] = str(request.url)
         return httpx.Response(200, json={"success": True, "data": {"markdown": "# Tytul\n\nTresc strony."}})
@@ -487,6 +489,56 @@ def test_firecrawl_scrape_respects_budget():
     from aifeed.config import Settings
     s = Settings(firecrawl_key="fc-test", firecrawl_budget=0)
     assert fetch.firecrawl_scrape(s, "https://x") == ""
+
+
+@pytest.fixture(autouse=True)
+def _reset_firecrawl_balance():
+    import aifeed.fetch as fetch
+    fetch._fc_remaining.clear()
+
+
+def _fc_mock(monkeypatch, remaining, status=200):
+    import aifeed.fetch as fetch
+    calls = []
+    def handler(request):
+        calls.append(request.url.path)
+        if "credit-usage" in request.url.path:
+            return httpx.Response(200, json={"data": {"remainingCredits": remaining}})
+        return httpx.Response(status, json={"success": True, "data": {"markdown": "md", "web": []}})
+    real_client = httpx.Client
+    monkeypatch.setattr(fetch.httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(handler)))
+    return calls
+
+
+def test_firecrawl_stops_at_real_balance_reserve(monkeypatch):
+    import aifeed.fetch as fetch
+    from aifeed.config import Settings
+    calls = _fc_mock(monkeypatch, remaining=103)
+    s = Settings(firecrawl_key="fc-r", firecrawl_reserve=100)
+    assert fetch.firecrawl_search(s, "q") == []   # 103 -> 101
+    assert fetch.firecrawl_scrape(s, "https://a") == "md"  # 101 -> 100
+    assert fetch.firecrawl_scrape(s, "https://b") == ""    # poniżej rezerwy
+    assert calls.count("/v2/team/credit-usage") == 1 and len(calls) == 3
+
+
+def test_firecrawl_402_blocks_rest_of_run_and_counts_search_as_two(monkeypatch, tmp_path):
+    import aifeed.fetch as fetch
+    from aifeed.config import Settings
+    from aifeed.store import Store
+    store = Store(str(tmp_path / "db"))
+    calls = _fc_mock(monkeypatch, remaining=1000, status=402)
+    s = Settings(firecrawl_key="fc-402")
+    fetch.firecrawl_search(s, "q", store)
+    assert fetch.firecrawl_scrape(s, "https://a", store) == ""
+    assert len(calls) == 2 and store.firecrawl_used_this_month() == 2
+
+
+def test_firecrawl_fails_closed_without_balance(monkeypatch):
+    import aifeed.fetch as fetch
+    from aifeed.config import Settings
+    real_client = httpx.Client
+    monkeypatch.setattr(fetch.httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(lambda r: httpx.Response(500))))
+    assert fetch.firecrawl_scrape(Settings(firecrawl_key="fc-x"), "https://a") == ""
 
 
 def test_ingest_does_not_scrape_but_relevant_thin_items_are_rendered_once(monkeypatch):
@@ -533,6 +585,8 @@ def test_firecrawl_search_reads_web_urls(monkeypatch):
     from aifeed.config import Settings
     def handle(request):
         assert request.headers['authorization'] == 'Bearer test'
+        if 'credit-usage' in str(request.url):
+            return httpx.Response(200, json={'data': {'remainingCredits': 500}})
         return httpx.Response(200, json={'data': {'web': [{'url': 'https://example.org/a'}]}})
     real_client = httpx.Client
     monkeypatch.setattr(fetch.httpx, 'Client', lambda **kw: real_client(transport=httpx.MockTransport(handle)))

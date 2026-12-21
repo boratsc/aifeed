@@ -24,6 +24,7 @@ class Settings:
     editor_stale_seconds: int = 1800
     firecrawl_key: str = ""
     firecrawl_budget: int = 1450  # kredytów/mc; plan ma 1500, zostaw zapas
+    firecrawl_reserve: int = 100  # minimum prawdziwego salda z API, poniżej stop
     editor_fallback_model: str = ""  # eskalacja jakości: pusty = wyłączona
     research_enabled: bool = False  # research źródeł tylko dla cienkich newsów
     sonar_key: str = ""
@@ -52,6 +53,7 @@ class Settings:
             editor_stale_seconds=int(env.get("EDITOR_STALE_SECONDS", cls.editor_stale_seconds)),
             firecrawl_key=env.get("FIRECRAWL_KEY", ""),
             firecrawl_budget=int(env.get("FIRECRAWL_BUDGET", cls.firecrawl_budget)),
+            firecrawl_reserve=int(env.get("FIRECRAWL_RESERVE", cls.firecrawl_reserve)),
             editor_fallback_model=env.get("EDITOR_FALLBACK_MODEL", ""),
             research_enabled=env.get("RESEARCH_ENABLED", "").lower() in {"1", "true", "yes"},
             sonar_key=env.get("SONAR_KEY", ""),
