@@ -1,7 +1,6 @@
 """Command-line entry point for one aggregation pass."""
 import json
 import os
-import time
 from pathlib import Path
 
 from .config import Settings
@@ -17,22 +16,14 @@ def load_env(path):
             os.environ.setdefault(key.strip(), value.strip())
 
 
-def main(retry_interval=1800, max_retries=4):
-    """Ponawiaj co retry_interval (30 min), dopóki są zaległości; max_retries chroni przed pętlą bez końca."""
+def main():
+    """Jeden przebieg na uruchomienie: zaległości i awarie ponawia następny cron.
+
+    Wyjątek leci dalej, więc kod wyjścia != 0 i cron nie pinguje heartbeatu.
+    """
     load_env(os.environ.get("AIFEED_ENV", ".env"))
-    settings = Settings.from_env()
-    for attempt in range(max_retries + 1):
-        try:
-            result = run(settings)
-            print(json.dumps(result, ensure_ascii=False), flush=True)
-            if not result.get("backlog"):
-                break
-        except Exception as exc:
-            # Awaria transportu (restart gatewaya, blip DNS) nie może ominąć ponowień.
-            print(json.dumps({"error": str(exc)[:200]}), flush=True)
-            result = {"backlog": 1}
-        if attempt < max_retries:
-            time.sleep(retry_interval)
+    result = run(Settings.from_env())
+    print(json.dumps(result, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":
