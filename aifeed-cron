@@ -1,1 +1,1 @@
-30 7,17 * * * root cd /srv/aifeed/app && AIFEED_ENV=/srv/aifeed/.env /srv/aifeed/app/.venv/bin/python -m aifeed >> /srv/aifeed/data/pipeline.log 2>&1
+0 * * * * root cd /srv/aifeed/app && AIFEED_ENV=/srv/aifeed/.env flock -n /tmp/aifeed.lock .venv/bin/python -m aifeed >> /srv/aifeed/data/pipeline.log 2>&1 && curl -fsS -m 10 --retry 3 -o /dev/null "http://192.168.1.112:5678/webhook/hb?job=aifeed&max=180"

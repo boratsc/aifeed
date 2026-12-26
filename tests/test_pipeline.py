@@ -1,3 +1,5 @@
+import pytest
+
 from aifeed.config import Settings
 from aifeed.pipeline import run
 
@@ -77,35 +79,32 @@ def test_pipeline_ingests_promos_with_old_cutoff_not_news_cutoff(tmp_path, monke
     assert promo_call[1] == 0  # promocje nie filtrowane po dacie
 
 
-def test_main_retries_backlog_until_empty(tmp_path, monkeypatch):
+def test_main_runs_once_even_with_backlog(monkeypatch):
+    """Ponowieniem jest następny przebieg z crona; spanie w procesie trzymało flock."""
     import aifeed.__main__ as entry
     calls = {"n": 0}
     sleeps = []
     def fake_run(settings, now=None):
         calls["n"] += 1
-        # pierwsza próba: padła sieć, zostały zaległości; druga: pusto
-        if calls["n"] == 1:
-            return {"new": 0, "errors": {}, "backlog": 5}
-        return {"new": 5, "errors": {}, "backlog": 0}
-    monkeypatch.setattr(entry, "run", fake_run)
-    monkeypatch.setattr(entry.time, "sleep", lambda s: sleeps.append(s))
-    monkeypatch.setattr(entry, "load_env", lambda p: None)
-    entry.main(retry_interval=1800)
-    assert calls["n"] == 2
-    assert sleeps == [1800]
-
-
-def test_main_stops_after_max_retries(tmp_path, monkeypatch):
-    import aifeed.__main__ as entry
-    calls = {"n": 0}
-    def fake_run(settings, now=None):
-        calls["n"] += 1
         return {"new": 0, "errors": {}, "backlog": 3}
     monkeypatch.setattr(entry, "run", fake_run)
-    monkeypatch.setattr(entry.time, "sleep", lambda s: None)
+    monkeypatch.setattr("time.sleep", sleeps.append)
     monkeypatch.setattr(entry, "load_env", lambda p: None)
-    entry.main(retry_interval=1800, max_retries=2)
-    assert calls["n"] == 3  # pierwsza próba + 2 retry
+    entry.main()
+    assert calls["n"] == 1
+    assert sleeps == []
+
+
+def test_main_propagates_run_failure(monkeypatch):
+    """Wyjątek = kod wyjścia != 0, więc cron nie pinguje heartbeatu."""
+    import aifeed.__main__ as entry
+    def fake_run(settings, now=None):
+        raise ConnectionError("connection refused")
+    monkeypatch.setattr(entry, "run", fake_run)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    monkeypatch.setattr(entry, "load_env", lambda p: None)
+    with pytest.raises(ConnectionError):
+        entry.main()
 
 
 def test_run_reports_backlog(tmp_path, monkeypatch):
@@ -124,19 +123,3 @@ def test_run_reports_backlog(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "write_site", lambda *a, **k: None)
     result = pipeline.run(Settings(db_path=str(tmp_path / "db")), now=1000000)
     assert result["backlog"] == 1
-
-
-def test_main_retries_when_run_raises(tmp_path, monkeypatch):
-    """Awaria (np. restart gatewaya) nie może pomijać pętli ponowień."""
-    import aifeed.__main__ as entry
-    calls = {"n": 0}
-    def fake_run(settings, now=None):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            raise ConnectionError("connection refused")
-        return {"new": 3, "errors": {}, "backlog": 0}
-    monkeypatch.setattr(entry, "run", fake_run)
-    monkeypatch.setattr(entry.time, "sleep", lambda s: None)
-    monkeypatch.setattr(entry, "load_env", lambda p: None)
-    entry.main(retry_interval=1800)
-    assert calls["n"] == 2
